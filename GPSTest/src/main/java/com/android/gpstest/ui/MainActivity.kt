@@ -131,8 +131,8 @@ class MainActivity : AppCompatActivity(), NavigationDrawerCallbacks {
             val binder = iBinder as LocalBinder
             service = binder.service
             isServiceBound = true
-            if (locationFlow?.isActive == true) {
-                // Activity started location updates but service wasn't bound yet - tell service to start now
+            // Activity started location updates but service wasn't bound yet - tell service to start now
+            subscribeIfLocationFlowActive(locationFlow) {
                 service?.subscribeToLocationUpdates()
             }
         }
@@ -419,10 +419,14 @@ class MainActivity : AppCompatActivity(), NavigationDrawerCallbacks {
     }
 
     override fun onPause() {
-        // Stop GNSS if this isn't a configuration change and the user hasn't opted to run in background
-        if (!isChangingConfigurations && !runInBackground(app, prefs)) {
-            service?.unsubscribeToLocationUpdates()
-        }
+        // Stop GNSS if this isn't a configuration change and the user hasn't opted to run in background.
+        // gpsStop() must run first so a later onServiceConnected() sees an inactive collector.
+        stopGnssWhenLeavingForeground(
+            isChangingConfigurations,
+            runInBackground(app, prefs),
+            gpsStop = { gpsStop() },
+            unsubscribe = { service?.unsubscribeToLocationUpdates() }
+        )
         super.onPause()
     }
 
@@ -944,5 +948,30 @@ class MainActivity : AppCompatActivity(), NavigationDrawerCallbacks {
     companion object {
         private const val TAG = "GpsTestActivity"
         private const val SECONDS_TO_MILLISECONDS = 1000
+    }
+}
+
+/**
+ * Cancels a pending GNSS start when leaving the foreground without background tracking.
+ * [gpsStop] runs before [unsubscribe] so a later service bind sees an inactive collector.
+ */
+internal fun stopGnssWhenLeavingForeground(
+    isChangingConfigurations: Boolean,
+    runInBackground: Boolean,
+    gpsStop: () -> Unit,
+    unsubscribe: () -> Unit
+) {
+    if (!isChangingConfigurations && !runInBackground) {
+        gpsStop()
+        unsubscribe()
+    }
+}
+
+/**
+ * Starts location updates after a delayed bind only when the activity collector is still active.
+ */
+internal fun subscribeIfLocationFlowActive(locationFlow: Job?, subscribe: () -> Unit) {
+    if (locationFlow?.isActive == true) {
+        subscribe()
     }
 }
